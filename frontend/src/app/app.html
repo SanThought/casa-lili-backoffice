@@ -1,0 +1,105 @@
+<header>
+  <h1>Casa Lili - Back office <span class="proto">prototype</span></h1>
+  <p class="sub">Local only. Fake guests. One SQLite file you own.</p>
+  <nav>
+    <button [ngClass]="{ active: tab() === 'checkin' }" (click)="tab.set('checkin')">Check-in</button>
+    <button [ngClass]="{ active: tab() === 'stays' }" (click)="tab.set('stays')">Stays ({{ stays().length }})</button>
+    <button [ngClass]="{ active: tab() === 'export' }" (click)="tab.set('export')" [disabled]="!exportStay()">Export</button>
+  </nav>
+</header>
+
+@if (error()) { <div class="error">{{ error() }}</div> }
+@if (savedMessage()) { <div class="ok">{{ savedMessage() }}</div> }
+
+@if (tab() === 'checkin') {
+  <section class="panel">
+    <h2>New check-in</h2>
+    <h3>Group contact</h3>
+    <div class="row">
+      <label>Email <input type="email" [(ngModel)]="form.email" placeholder="group@email.com"></label>
+      <label>Phone <input type="tel" [(ngModel)]="form.phone" placeholder="+57 ..."></label>
+    </div>
+    <div class="row">
+      <label>Arrival <input type="datetime-local" [(ngModel)]="form.arrival"></label>
+      <label>Departure <input type="datetime-local" [(ngModel)]="form.departure"></label>
+    </div>
+
+    <h3>Guests</h3>
+    @for (g of guests; track $index) {
+      <div class="guest-row">
+        <input class="name" [(ngModel)]="g.fullName" placeholder="Full name">
+        <select [(ngModel)]="g.docType">
+          @for (dt of docTypes(); track dt.code) {
+            <option [value]="dt.code">{{ dt.label }}</option>
+          }
+        </select>
+        <input [(ngModel)]="g.docNumber" placeholder="ID number">
+        @if (guests.length > 1) {
+          <button class="link" (click)="removeGuest($index)">remove</button>
+        }
+      </div>
+    }
+    <button class="link" (click)="addGuest()">+ add guest</button>
+
+    <div class="actions">
+      <button class="primary" (click)="submit()">Save check-in</button>
+    </div>
+  </section>
+}
+
+@if (tab() === 'stays') {
+  <section class="panel">
+    <h2>Stays</h2>
+    @if (!stays().length) { <p>No stays yet.</p> }
+    @for (s of stays(); track s.id) {
+      <div class="stay">
+        <div class="stay-head">
+          <strong>Stay #{{ s.id }}</strong>
+          <span>{{ s.arrival | date:'yyyy-MM-dd HH:mm' }} to {{ s.departure | date:'yyyy-MM-dd HH:mm' }}</span>
+        </div>
+        <div class="stay-meta">{{ s.email }} · {{ s.phone }}</div>
+        <ul>
+          @for (g of s.guests; track g.id) {
+            <li>{{ g.fullName }} ({{ g.docType }} {{ g.docNumber }})</li>
+          }
+        </ul>
+        <button (click)="openExport(s)">Export cards</button>
+        <button class="link" (click)="remove(s)">delete</button>
+      </div>
+    }
+  </section>
+}
+
+@if (tab() === 'export') {
+  <section class="panel">
+    <div class="export-head"><h2>Export - stay #{{ exportStay()?.id }}</h2>
+    <a class="download" [href]="'/api/stays/' + exportStay()!.id + '/export.html'" download>Download stay HTML</a></div>
+    <p class="hint">One card per guest per portal. Click a field to copy it, paste it into the portal by hand. Greyed rows are portal fields this skeleton does not collect yet.</p>
+    @for (c of cards(); track c.guestId) {
+      <h3 class="guest-name">{{ c.fullName }}
+        <a class="download small" [href]="'/api/stays/' + exportStay()!.id + '/guests/' + c.guestId + '/export.html'" download>Download HTML</a></h3>
+      <div class="cards">
+        <div class="card">
+          <h4>SIRE card</h4>
+          @for (f of c.sire; track f.label) {
+            <button class="field" [class.gap]="!f.collected" (click)="copy(f, c.guestId)">
+              <span class="flabel">{{ f.label }}</span>
+              <span class="fvalue">{{ f.collected ? f.value : 'not collected yet' }}</span>
+              <span class="copy">{{ copiedKey() === c.guestId + ':' + f.label ? 'copied' : (f.collected ? 'copy' : '') }}</span>
+            </button>
+          }
+        </div>
+        <div class="card">
+          <h4>TRA card</h4>
+          @for (f of c.tra; track f.label) {
+            <button class="field" [class.gap]="!f.collected" (click)="copy(f, c.guestId)">
+              <span class="flabel">{{ f.label }}</span>
+              <span class="fvalue">{{ f.collected ? f.value : 'not collected yet' }}</span>
+              <span class="copy">{{ copiedKey() === c.guestId + ':' + f.label ? 'copied' : (f.collected ? 'copy' : '') }}</span>
+            </button>
+          }
+        </div>
+      </div>
+    }
+  </section>
+}
