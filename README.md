@@ -4,13 +4,19 @@ Local-first check-in + export prototype for the hotel. Angular frontend, Spring
 Boot backend, one tiny SQLite file that lives on your machine. No cloud, no
 accounts, no external service. All seeded data is fake (names start with FAKE).
 
-## Run it (no build needed)
+## Run it
 
-Download `casa-lili-backoffice.jar` from the
-[latest release](https://github.com/SanThought/casa-lili-backoffice/releases/latest).
-You need a JDK 21+ (`java -version`). Then:
+You need a JDK 21+ (`java -version`). Get the runnable jar from the
+[latest release](../../releases/latest): download the four
+`casa-lili-backoffice.jar.part-00..03` files plus `reassemble.sh` into one
+folder, then:
 
+    bash reassemble.sh          # joins the parts and verifies the SHA-256
     java -jar casa-lili-backoffice.jar
+
+(On Windows use Git Bash for reassemble.sh, or:
+`copy /b casa-lili-backoffice.jar.part-00+casa-lili-backoffice.jar.part-01+casa-lili-backoffice.jar.part-02+casa-lili-backoffice.jar.part-03 casa-lili-backoffice.jar`
+and check the hash in `casa-lili-backoffice.jar.sha256.txt`.)
 
 Open http://localhost:8080 - the UI is served by the jar itself. On first run
 it creates `casalili.db` in whatever folder you start it from. That file is the
@@ -20,9 +26,7 @@ re-seeded on an empty database).
 It binds to 127.0.0.1 only: nothing else on your network can reach it.
 To change the port: `java -jar casa-lili-backoffice.jar --server.port=9090`
 
-The full source is attached to the same release as `casa-lili-prototype.zip`.
-
-## Build from source
+## Build from source (instead of using the release jar)
 
 Backend (needs JDK 21+ and Maven):
 
