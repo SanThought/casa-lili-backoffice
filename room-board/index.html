@@ -50,7 +50,7 @@ $('lbtn').onclick=async()=>{$('lerr').textContent='';
 $('pw').onkeydown=e=>{if(e.key==='Enter')$('lbtn').click();};
 $('out').onclick=async()=>{await api('/api/logout','POST',{});start();};
 function fmt(n){return (n==null||n==='')?'':new Intl.NumberFormat('es-CO').format(n);}
-function when(s){return s.replace('T',' ').replace(/\.\d+/,'').replace(/-05:00$/,'');}
+function when(s){return s.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d).*$/,'$1-$2-$3 $4:$5:$6');}
 function render(slots){const g=$('grid');g.textContent='';
   for(const s of slots){const d=document.createElement('div');d.className='slot '+s.kind;
     const h=document.createElement('h2');h.textContent=s.label;
