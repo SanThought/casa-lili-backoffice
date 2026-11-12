@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Casa Lili - room board</title>
+<style>
+:root{--bg:#f6f3ee;--ink:#25221d;--mut:#7a7367;--line:#ddd5c8;--card:#fff;--acc:#2f5d50;--warn:#a4561a}
+*{box-sizing:border-box}body{margin:0;font:16px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:19px;margin:0}main{max-width:1000px;margin:0 auto;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:14px}
+.slot{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.slot.emergency{border-style:dashed;border-color:var(--warn)}
+.slot h2{font-size:16px;margin:0 0 2px}.beds{color:var(--mut);font-size:13px;margin-bottom:8px}
+.tag{font-size:11px;background:var(--warn);color:#fff;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle}
+.free{color:var(--acc);font-weight:600;font-size:13px}.busy{color:var(--ink);font-weight:600;font-size:13px}
+label{display:block;font-size:12px;color:var(--mut);margin-top:8px}
+input{width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit}
+button{padding:8px 14px;border:0;border-radius:6px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
+button.ghost{background:none;color:var(--ink);border:1px solid var(--line)}
+.row{display:flex;gap:8px;margin-top:10px;align-items:center}.msg{font-size:13px;color:var(--mut)}.err{color:#b3261e}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;font-size:14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#efe9de;font-size:12px}
+.login{max-width:340px;margin:12vh auto;background:var(--card);padding:22px;border:1px solid var(--line);border-radius:10px}
+h3{margin:26px 0 8px}.hide{display:none}
+</style></head><body>
+<div id="login" class="login hide"><h1>Casa Lili</h1><p class="msg" id="lmsg"></p>
+<label>Password</label><input id="pw" type="password" autocomplete="current-password">
+<div class="row"><button id="lbtn">Enter</button><span class="msg err" id="lerr"></span></div></div>
+<div id="app" class="hide">
+<header><h1>Casa Lili - room board</h1><button class="ghost" id="out">Log out</button></header>
+<main><div class="grid" id="grid"></div>
+<h3>Edit log</h3><table><thead><tr><th>When (Bogot&aacute;)</th><th>Room</th><th>Field</th><th>Was</th><th>Now</th></tr></thead><tbody id="log"></tbody></table></main></div>
+<script>
+const $=id=>document.getElementById(id);
+async function api(path,method,body){
+  const o={method:method||'GET',headers:{'X-Board':'1'}};
+  if(body){o.headers['Content-Type']='application/x-www-form-urlencoded';o.body=new URLSearchParams(body).toString();}
+  const r=await fetch(path,o);let j={};try{j=await r.json()}catch(e){}
+  if(r.status===401&&path!=='/api/login'){show('login');}
+  if(!r.ok)throw new Error(j.error||'error');return j;}
+let configured=true;
+function show(w){$('login').classList.toggle('hide',w!=='login');$('app').classList.toggle('hide',w!=='app');}
+async function start(){
+  const s=await api('/api/status');configured=s.configured;
+  if(s.loggedIn){show('app');load();return;}
+  $('lmsg').textContent=configured?'':'First run: choose the password for this board (8+ characters).';
+  $('lbtn').textContent=configured?'Enter':'Set password';show('login');}
+$('lbtn').onclick=async()=>{$('lerr').textContent='';
+  try{await api(configured?'/api/login':'/api/setup','POST',{password:$('pw').value});$('pw').value='';show('app');load();}
+  catch(e){$('lerr').textContent=e.message;}};
+$('pw').onkeydown=e=>{if(e.key==='Enter')$('lbtn').click();};
+$('out').onclick=async()=>{await api('/api/logout','POST',{});start();};
+function fmt(n){return (n==null||n==='')?'':new Intl.NumberFormat('es-CO').format(n);}
+function when(s){return s.replace('T',' ').replace(/\.\d+/,'').replace(/-05:00$/,'');}
+function render(slots){const g=$('grid');g.textContent='';
+  for(const s of slots){const d=document.createElement('div');d.className='slot '+s.kind;
+    const h=document.createElement('h2');h.textContent=s.label;
+    if(s.kind==='emergency'){const t=document.createElement('span');t.className='tag';t.textContent='emergency only';h.appendChild(t);}
+    const b=document.createElement('div');b.className='beds';b.textContent=s.beds;
+    const st=document.createElement('div');const occ=s.guests!==''||s.price!=null;st.className=occ?'busy':'free';st.textContent=occ?'Occupied / noted':'Free';
+    const l1=document.createElement('label');l1.textContent='Guest name(s)';const gi=document.createElement('input');gi.value=s.guests;gi.maxLength=300;
+    const l2=document.createElement('label');l2.textContent='Price (COP)';const pi=document.createElement('input');pi.value=fmt(s.price);pi.inputMode='numeric';
+    const r=document.createElement('div');r.className='row';const sv=document.createElement('button');sv.textContent='Save';
+    const m=document.createElement('span');m.className='msg';m.textContent=s.updatedAt?'Last edit '+when(s.updatedAt):'';
+    sv.onclick=async()=>{try{render(await api('/api/slots/'+s.id,'PUT',{guests:gi.value,price:pi.value}));loadLog();}catch(e){m.textContent=e.message;m.className='msg err';}};
+    r.append(sv,m);d.append(h,b,st,l1,gi,l2,pi,r);g.appendChild(d);}}
+async function loadLog(){const rows=await api('/api/log');const t=$('log');t.textContent='';
+  for(const e of rows){const tr=document.createElement('tr');
+    for(const v of [when(e.at),e.slot,e.field==='price'?'price':'guests',e.field==='price'?fmt(e.old):e.old,e.field==='price'?fmt(e.new):e.new]){const td=document.createElement('td');td.textContent=v===''?'(empty)':v;tr.appendChild(td);}
+    t.appendChild(tr);}}
+async function load(){try{render(await api('/api/slots'));loadLog();}catch(e){}}
+start();
+</script></body></html>
