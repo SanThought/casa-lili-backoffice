@@ -1,25 +1,34 @@
-# Casa Lili room board server. Windows PowerShell 5.1 or newer, nothing to install.
+﻿# Casa Lili: calendario de reservas. Windows PowerShell 5.1 o superior, sin instalar nada.
 $ErrorActionPreference = 'Stop'
 $Port = 8080
 if ($env:HOTEL_PORT) { $Port = [int]$env:HOTEL_PORT }
 $Root = $PSScriptRoot
-$DataDir = Join-Path $Root 'data'
-$StateFile = Join-Path $DataDir 'slots.json'
+$DataDir = Join-Path $Root 'datos'
+if ($env:HOTEL_DATA) { $DataDir = $env:HOTEL_DATA }
+$StateFile = Join-Path $DataDir 'bookings.json'
 $LogFile = Join-Path $DataDir 'edit-log.jsonl'
 $PwFile = Join-Path $DataDir 'password.txt'
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
+$Inv = [System.Globalization.CultureInfo]::InvariantCulture
 if (-not (Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
 
-$Defs = @(
-  @(1, 'Suite', 'suite', '1 queen bed'),
-  @(2, 'Mixed 1', 'mixed', '1 single + 1 double bed'),
-  @(3, 'Mixed 2', 'mixed', '1 single + 1 double bed'),
-  @(4, 'Double 1', 'double', '1 double bed'),
-  @(5, 'Double 2', 'double', '1 double bed'),
-  @(6, 'Double 3', 'double', '1 double bed'),
-  @(7, 'Emergency 1', 'emergency', '1 double bed, only for emergencies'),
-  @(8, 'Emergency 2', 'emergency', '1 double bed, only for emergencies')
+# id, nombre, tipo, piso, nota fija
+$Rooms = @(
+  @(1, 'Suite', 'suite', 2, ''),
+  @(2, 'Doble', 'doble', 2, ''),
+  @(3, 'Doble', 'doble', 2, ''),
+  @(4, 'Mixta', 'mixta', 2, ''),
+  @(5, 'Doble', 'doble', 2, ''),
+  @(6, 'Doble', 'doble', 1, 'Solo si 1-5 y 7 llenas'),
+  @(7, 'Mixta', 'mixta', 1, ''),
+  @(8, 'Doble', 'doble', 1, 'Solo si 1 a 7 llenas')
 )
+function Room-Label([int]$id) { foreach ($r in $Rooms) { if ($r[0] -eq $id) { return ('Hab. ' + $r[0] + ' ' + $r[1]) } }; return ('Hab. ' + $id) }
+function Rooms-Json {
+  $a = @()
+  foreach ($r in $Rooms) { $a += [pscustomobject]@{ id = $r[0]; name = $r[1]; kind = $r[2]; floor = $r[3]; note = $r[4] } }
+  return ConvertTo-Json -InputObject @($a) -Compress
+}
 
 function ToHex([byte[]]$b) { return ([BitConverter]::ToString($b)).Replace('-', '').ToLower() }
 function FromHex([string]$s) {
@@ -35,28 +44,51 @@ function Pbkdf2([string]$pw, [byte[]]$salt) {
   $d = New-Object System.Security.Cryptography.Rfc2898DeriveBytes($pw, $salt, 120000)
   return ,($d.GetBytes(32))
 }
-# Stored compact (not ISO) so ConvertFrom-Json never turns it into a DateTime. Bogota is always UTC-5.
+# Hora de Bogota (UTC-5 todo el anio). Formato compacto para que ConvertFrom-Json no lo vuelva fecha.
 function NowBogota { return [DateTimeOffset]::UtcNow.ToOffset([TimeSpan]::FromHours(-5)).ToString("yyyyMMdd'T'HHmmss") + '-05' }
 
-# ---------- state ----------
-function Load-State {
-  if (-not (Test-Path $StateFile)) {
-    $slots = @()
-    foreach ($d in $Defs) { $slots += [pscustomobject]@{ id = $d[0]; label = $d[1]; kind = $d[2]; beds = $d[3]; guests = ''; price = $null } }
-    Save-State $slots
-    return $slots
-  }
-  return @((([IO.File]::ReadAllText($StateFile, $Utf8)) | ConvertFrom-Json).slots)
+# ---------- fechas ----------
+function Parse-Day([string]$s) {
+  if ($s -notmatch '^\d{4}-\d{2}-\d{2}$') { return $null }
+  $d = [datetime]::MinValue
+  if (-not [datetime]::TryParseExact($s, 'yyyy-MM-dd', $Inv, [System.Globalization.DateTimeStyles]::None, [ref]$d)) { return $null }
+  if ($d.Year -lt 2020 -or $d.Year -gt 2100) { return $null }
+  return $d
 }
-function Save-State($slots) {
-  $json = ConvertTo-Json -InputObject ([pscustomobject]@{ slots = @($slots) }) -Depth 5
+function Nights-Between([string]$a, [string]$b) { return [int](((Parse-Day $b) - (Parse-Day $a)).TotalDays) }
+function Fmt-Day([string]$s) { return (Parse-Day $s).ToString('dd/MM/yyyy', $Inv) }
+function Fmt-Money($n) { if ($n -eq $null) { return 'sin precio' }; return ('$' + ([long]$n).ToString('N0', $Inv).Replace(',', '.')) }
+function Summary($b) {
+  $n = Nights-Between $b.checkIn $b.checkOut
+  $nn = 'noches'; if ($n -eq 1) { $nn = 'noche' }
+  $s = [string]$b.name + ' / ' + (Fmt-Day $b.checkIn) + ' a ' + (Fmt-Day $b.checkOut) + ' (' + $n + ' ' + $nn + ') / ' + (Fmt-Money $b.price)
+  if ([string]$b.note -ne '') { $s += ' / nota: ' + [string]$b.note }
+  return $s
+}
+
+# ---------- estado ----------
+$script:NextId = 1
+function Save-State($list) {
+  $json = ConvertTo-Json -InputObject ([pscustomobject]@{ nextId = $script:NextId; bookings = @($list) }) -Depth 5
   $tmp = $StateFile + '.tmp'
   [IO.File]::WriteAllText($tmp, $json, $Utf8)
   Move-Item -Force -Path $tmp -Destination $StateFile
 }
-$script:Slots = Load-State
+function Load-State {
+  if (-not (Test-Path $StateFile)) { return @() }
+  $o = ([IO.File]::ReadAllText($StateFile, $Utf8)) | ConvertFrom-Json
+  $script:NextId = [int]$o.nextId
+  $out = @()
+  foreach ($b in @($o.bookings)) {
+    if ($b -eq $null) { continue }
+    $p = $null; if ($b.price -ne $null) { $p = [long]$b.price }
+    $out += [pscustomobject]@{ id = [int]$b.id; room = [int]$b.room; checkIn = [string]$b.checkIn; checkOut = [string]$b.checkOut; name = [string]$b.name; price = $p; note = [string]$b.note; updatedAt = [string]$b.updatedAt }
+  }
+  return $out
+}
+$script:Bookings = @(Load-State)
 
-# ---------- log (append-only file, hash chained) ----------
+# ---------- registro (solo se agrega, encadenado con hash) ----------
 function Entry-Hash($e) { return Sha256Hex (($e.t, $e.slot, $e.field, $e.old, $e.new, $e.prev) -join '|') }
 $script:LastHash = ''
 function Verify-Log {
@@ -90,7 +122,7 @@ function Read-Log([int]$limit) {
   return ConvertTo-Json -InputObject @($items) -Compress
 }
 
-# ---------- password and sessions ----------
+# ---------- clave y sesiones ----------
 $script:Sessions = @{}
 $script:Fails = 0
 $script:LockedUntil = [DateTime]::MinValue
@@ -130,7 +162,7 @@ function Get-Session($req) {
   return $null
 }
 
-# ---------- http helpers ----------
+# ---------- http ----------
 function Send($ctx, [int]$code, [string]$type, [string]$body) {
   $b = $Utf8.GetBytes($body)
   $ctx.Response.StatusCode = $code
@@ -155,43 +187,128 @@ function Read-Form($req) {
   }
   return $f
 }
-function Slots-Json { return ConvertTo-Json -InputObject @($script:Slots | ForEach-Object { [pscustomobject]@{ id = $_.id; label = $_.label; kind = $_.kind; beds = $_.beds; guests = [string]$_.guests; price = $_.price; updatedAt = $_.updatedAt } }) -Compress }
+function Bookings-Json {
+  $a = @()
+  foreach ($b in $script:Bookings) { $a += [pscustomobject]@{ id = $b.id; room = $b.room; checkIn = $b.checkIn; checkOut = $b.checkOut; name = $b.name; price = $b.price; note = $b.note; updatedAt = $b.updatedAt } }
+  return ConvertTo-Json -InputObject @($a) -Compress
+}
 
-function Edit-Slot($ctx, [string]$idStr, $f) {
-  $id = 0
-  if (-not [int]::TryParse($idStr, [ref]$id)) { Err $ctx 404 'no such slot'; return }
-  $slot = $script:Slots | Where-Object { $_.id -eq $id } | Select-Object -First 1
-  if (-not $slot) { Err $ctx 404 'no such slot'; return }
-  $guests = ''
-  if ($f.ContainsKey('guests')) { $guests = $f['guests'].Trim() }
-  $raw = ''
-  if ($f.ContainsKey('price')) { $raw = ($f['price'] -replace '[.,$\s]', '') }
-  if ($guests.Length -gt 300) { Err $ctx 400 'guest names too long (max 300)'; return }
+# Valida los campos. Devuelve un objeto con los valores limpios o un texto de error.
+function Read-Booking($f) {
+  $room = 0
+  if (-not ($f.ContainsKey('room') -and [int]::TryParse($f['room'], [ref]$room)) -or $room -lt 1 -or $room -gt 8) { return 'Habitación no válida.' }
+  $in = ''; if ($f.ContainsKey('checkIn')) { $in = $f['checkIn'].Trim() }
+  $out = ''; if ($f.ContainsKey('checkOut')) { $out = $f['checkOut'].Trim() }
+  if ($null -eq (Parse-Day $in) -or $null -eq (Parse-Day $out)) { return 'Fechas no válidas.' }
+  $n = Nights-Between $in $out
+  if ($n -lt 1) { return 'La salida debe ser después de la llegada (mínimo 1 noche).' }
+  if ($n -gt 90) { return 'Máximo 90 noches por reserva.' }
+  $name = ''; if ($f.ContainsKey('name')) { $name = $f['name'].Trim() }
+  if ($name -eq '') { return 'Escribe el nombre.' }
+  if ($name.Length -gt 120) { return 'El nombre es muy largo (máximo 120).' }
+  $note = ''; if ($f.ContainsKey('note')) { $note = $f['note'].Trim() }
+  if ($note.Length -gt 500) { return 'La nota es muy larga (máximo 500).' }
+  $raw = ''; if ($f.ContainsKey('price')) { $raw = ($f['price'] -replace '[.,$\s]', '') }
   $price = $null
+  if ($raw -eq '') { return 'Escribe el precio.' }
   if ($raw -ne '') {
-    if ($raw -notmatch '^\d{1,9}$') { Err $ctx 400 'price must be a whole number of pesos'; return }
+    if ($raw -notmatch '^\d{1,10}$') { return 'El precio debe ser un número entero de pesos.' }
     $price = [long]$raw
   }
-  $oldG = [string]$slot.guests
-  $oldP = $null
-  if ($slot.price -ne $null) { $oldP = [long]$slot.price }
-  $now = NowBogota
-  $gCh = ($oldG -ne $guests)
-  $pCh = ($oldP -ne $price)
-  if ($gCh -or $pCh) {
-    # log first: a change must never exist without its log row
-    if ($gCh) { Add-Log $now $slot.label 'guests' $oldG $guests }
-    if ($pCh) {
-      $os = ''; if ($oldP -ne $null) { $os = [string]$oldP }
-      $ns = ''; if ($price -ne $null) { $ns = [string]$price }
-      Add-Log $now $slot.label 'price' $os $ns
-    }
-    $slot.guests = $guests
-    $slot.price = $price
-    if ($slot.PSObject.Properties['updatedAt']) { $slot.updatedAt = $now } else { $slot | Add-Member -NotePropertyName updatedAt -NotePropertyValue $now }
-    Save-State $script:Slots
+  return [pscustomobject]@{ room = $room; checkIn = $in; checkOut = $out; name = $name; price = $price; note = $note }
+}
+function Find-Overlap($v, [int]$exceptId) {
+  foreach ($b in $script:Bookings) {
+    if ($b.id -eq $exceptId -or $b.room -ne $v.room) { continue }
+    if ([string]::CompareOrdinal($v.checkIn, $b.checkOut) -lt 0 -and [string]::CompareOrdinal($b.checkIn, $v.checkOut) -lt 0) { return $b }
   }
-  Json $ctx 200 (Slots-Json)
+  return $null
+}
+
+function Room8-Free($v, [int]$exceptId, $need) {
+  # habitaciones 1-7 que tienen alguna noche libre dentro de la estadía
+  $free = @()
+  $d0 = Parse-Day $v.checkIn; $n = Nights-Between $v.checkIn $v.checkOut
+  foreach ($r in $need) {
+    $hasFree = $false
+    for ($i = 0; $i -lt $n; $i++) {
+      $day = $d0.AddDays($i).ToString('yyyy-MM-dd', $Inv)
+      $busy = $false
+      foreach ($b in $script:Bookings) {
+        if ($b.id -eq $exceptId -or $b.room -ne $r) { continue }
+        if ([string]::CompareOrdinal($b.checkIn, $day) -le 0 -and [string]::CompareOrdinal($day, $b.checkOut) -lt 0) { $busy = $true; break }
+      }
+      if (-not $busy) { $hasFree = $true; break }
+    }
+    if ($hasFree) { $free += $r }
+  }
+  return $free
+}
+function Room8-Error($v, [int]$exceptId) {
+  if ($v.room -ne 8 -and $v.room -ne 6) { return $null }
+  if ($v.room -eq 8) { $need = @(1,2,3,4,5,6,7); $txt = 'La habitación 8 solo se usa cuando las otras 7 están llenas.' }
+  else { $need = @(1,2,3,4,5,7); $txt = 'La habitación 6 solo se usa cuando las habitaciones 1 a 5 y la 7 están llenas.' }
+  $free = Room8-Free $v $exceptId $need
+  if ($free.Count -gt 0) { return ($txt + ' En esas noches aún hay libres: hab. ' + ($free -join ', ') + '.') }
+  return $null
+}
+function Create-Booking($ctx, $f) {
+  $v = Read-Booking $f
+  if ($v -is [string]) { Err $ctx 400 $v; return }
+  $r8 = Room8-Error $v 0
+  if ($r8) { Err $ctx 409 $r8; return }
+  $o = Find-Overlap $v 0
+  if ($o) { Err $ctx 409 ('Esa habitación ya está ocupada: ' + $o.name + ', del ' + (Fmt-Day $o.checkIn) + ' al ' + (Fmt-Day $o.checkOut) + '.'); return }
+  $now = NowBogota
+  $b = [pscustomobject]@{ id = $script:NextId; room = $v.room; checkIn = $v.checkIn; checkOut = $v.checkOut; name = $v.name; price = $v.price; note = $v.note; updatedAt = $now }
+  # primero el registro: un cambio nunca existe sin su fila
+  Add-Log $now (Room-Label $v.room) 'reserva' '' (Summary $b)
+  $script:NextId++
+  $script:Bookings = @($script:Bookings) + @($b)
+  Save-State $script:Bookings
+  Json $ctx 200 (Bookings-Json)
+}
+function Edit-Booking($ctx, [string]$idStr, $f) {
+  $id = 0
+  if (-not [int]::TryParse($idStr, [ref]$id)) { Err $ctx 404 'No existe esa reserva.'; return }
+  $cur = $null
+  foreach ($b in $script:Bookings) { if ($b.id -eq $id) { $cur = $b } }
+  if (-not $cur) { Err $ctx 404 'No existe esa reserva.'; return }
+  $v = Read-Booking $f
+  if ($v -is [string]) { Err $ctx 400 $v; return }
+  $same = ($cur.room -eq $v.room -and $cur.checkIn -eq $v.checkIn -and $cur.checkOut -eq $v.checkOut)
+  $r8 = $null; if (-not $same) { $r8 = Room8-Error $v $id }
+  if ($r8) { Err $ctx 409 $r8; return }
+  $o = Find-Overlap $v $id
+  if ($o) { Err $ctx 409 ('Esa habitación ya está ocupada: ' + $o.name + ', del ' + (Fmt-Day $o.checkIn) + ' al ' + (Fmt-Day $o.checkOut) + '.'); return }
+  $old = Summary $cur
+  $oldRoom = Room-Label $cur.room
+  $now = NowBogota
+  $new = [pscustomobject]@{ id = $cur.id; room = $v.room; checkIn = $v.checkIn; checkOut = $v.checkOut; name = $v.name; price = $v.price; note = $v.note; updatedAt = $now }
+  $newSum = Summary $new
+  $changed = ($old -ne $newSum) -or ($cur.room -ne $v.room)
+  if ($changed) {
+    $slotLabel = $oldRoom; if ($cur.room -ne $v.room) { $slotLabel = $oldRoom + ' > ' + (Room-Label $v.room) }
+    Add-Log $now $slotLabel 'reserva' $old $newSum
+    $list = @()
+    foreach ($b in $script:Bookings) { if ($b.id -eq $id) { $list += $new } else { $list += $b } }
+    $script:Bookings = $list
+    Save-State $script:Bookings
+  }
+  Json $ctx 200 (Bookings-Json)
+}
+function Delete-Booking($ctx, [string]$idStr) {
+  $id = 0
+  if (-not [int]::TryParse($idStr, [ref]$id)) { Err $ctx 404 'No existe esa reserva.'; return }
+  $cur = $null
+  foreach ($b in $script:Bookings) { if ($b.id -eq $id) { $cur = $b } }
+  if (-not $cur) { Err $ctx 404 'No existe esa reserva.'; return }
+  Add-Log (NowBogota) (Room-Label $cur.room) 'reserva' (Summary $cur) ''
+  $list = @()
+  foreach ($b in $script:Bookings) { if ($b.id -ne $id) { $list += $b } }
+  $script:Bookings = $list
+  Save-State $script:Bookings
+  Json $ctx 200 (Bookings-Json)
 }
 
 function Handle($ctx) {
@@ -203,29 +320,29 @@ function Handle($ctx) {
     $ctx.Response.Headers.Add('X-Frame-Options', 'DENY')
     Send $ctx 200 'text/html' ([IO.File]::ReadAllText((Join-Path $Root 'index.html'), $Utf8)); return
   }
-  if (-not $path.StartsWith('/api/')) { Send $ctx 404 'text/plain' 'not found'; return }
-  if ($m -ne 'GET' -and $req.Headers['X-Board'] -ne '1') { Err $ctx 403 'forbidden'; return }
+  if (-not $path.StartsWith('/api/')) { Send $ctx 404 'text/plain' 'no encontrado'; return }
+  if ($m -ne 'GET' -and $req.Headers['X-Board'] -ne '1') { Err $ctx 403 'Prohibido.'; return }
   $f = @{}
-  if ($m -ne 'GET') { $f = Read-Form $req }
+  if ($m -eq 'POST' -or $m -eq 'PUT') { $f = Read-Form $req }
 
   if ($path -eq '/api/status' -and $m -eq 'GET') {
     $loggedIn = ((Get-Session $req) -ne $null)
     Json $ctx 200 (ConvertTo-Json -InputObject @{ configured = (Pw-Configured); loggedIn = $loggedIn } -Compress); return
   }
   if ($path -eq '/api/setup' -and $m -eq 'POST') {
-    if (Pw-Configured) { Err $ctx 409 'password already set'; return }
+    if (Pw-Configured) { Err $ctx 409 'La clave ya existe.'; return }
     $pw = ''; if ($f.ContainsKey('password')) { $pw = $f['password'] }
-    if ($pw.Length -lt 8) { Err $ctx 400 'use at least 8 characters'; return }
+    if ($pw.Length -lt 8) { Err $ctx 400 'Usa al menos 8 caracteres.'; return }
     Set-Password $pw
     New-Session $ctx.Response; Json $ctx 200 '{}'; return
   }
   if ($path -eq '/api/login' -and $m -eq 'POST') {
-    if ([DateTime]::UtcNow -lt $script:LockedUntil) { Err $ctx 429 'too many attempts, wait a minute'; return }
+    if ([DateTime]::UtcNow -lt $script:LockedUntil) { Err $ctx 429 'Demasiados intentos. Espera un minuto.'; return }
     $pw = ''; if ($f.ContainsKey('password')) { $pw = $f['password'] }
     if (-not (Check-Password $pw)) {
       $script:Fails++
       if ($script:Fails -ge 5) { $script:LockedUntil = [DateTime]::UtcNow.AddMinutes(1); $script:Fails = 0 }
-      Err $ctx 401 'wrong password'; return
+      Err $ctx 401 'Clave incorrecta.'; return
     }
     $script:Fails = 0
     New-Session $ctx.Response; Json $ctx 200 '{}'; return
@@ -235,32 +352,41 @@ function Handle($ctx) {
     $ctx.Response.Headers.Add('Set-Cookie', 'sid=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')
     Json $ctx 200 '{}'; return
   }
-  if ((Get-Session $req) -eq $null) { Err $ctx 401 'login required'; return }
-  if ($path -eq '/api/slots' -and $m -eq 'GET') { Json $ctx 200 (Slots-Json); return }
-  if ($path.StartsWith('/api/slots/') -and $m -eq 'PUT') { Edit-Slot $ctx $path.Substring(11) $f; return }
+  if ((Get-Session $req) -eq $null) { Err $ctx 401 'Inicia sesión.'; return }
+  if ($path -eq '/api/rooms' -and $m -eq 'GET') { Json $ctx 200 (Rooms-Json); return }
+  if ($path -eq '/api/bookings' -and $m -eq 'GET') { Json $ctx 200 (Bookings-Json); return }
+  if ($path -eq '/api/bookings' -and $m -eq 'POST') { Create-Booking $ctx $f; return }
+  if ($path.StartsWith('/api/bookings/') -and $m -eq 'PUT') { Edit-Booking $ctx $path.Substring(14) $f; return }
+  if ($path.StartsWith('/api/bookings/') -and $m -eq 'DELETE') { Delete-Booking $ctx $path.Substring(14); return }
   if ($path -eq '/api/log' -and $m -eq 'GET') { Json $ctx 200 (Read-Log 300); return }
-  Err $ctx 404 'not found'
+  Err $ctx 404 'No encontrado.'
 }
 
-# ---------- start ----------
-if (-not (Verify-Log)) { Write-Host 'WARNING: the edit log fails its integrity check. The file data\edit-log.jsonl was changed outside this program.' -ForegroundColor Red }
+# ---------- inicio ----------
+if (-not (Verify-Log)) { Write-Host 'AVISO: el registro de cambios no pasa la verificación. El archivo datos\edit-log.jsonl fue modificado fuera de este programa.' -ForegroundColor Red }
 $listener = New-Object System.Net.HttpListener
-$mode = 'this PC and other devices on the network'
-try {
-  $listener.Prefixes.Add("http://+:$Port/")
-  $listener.Start()
-} catch {
-  $listener = New-Object System.Net.HttpListener
+$mode = 'este PC y otros dispositivos de la red'
+if ($env:HOTEL_BIND -eq 'localhost') {
   $listener.Prefixes.Add("http://localhost:$Port/")
   $listener.Start()
-  $mode = 'this PC only (run setup-network.bat once to allow other devices)'
+  $mode = 'solo este PC (HOTEL_BIND=localhost)'
+} else {
+  try {
+    $listener.Prefixes.Add("http://+:$Port/")
+    $listener.Start()
+  } catch {
+    $listener = New-Object System.Net.HttpListener
+    $listener.Prefixes.Add("http://localhost:$Port/")
+    $listener.Start()
+    $mode = 'solo este PC (ejecuta setup-network.bat una vez para permitir otros dispositivos)'
+  }
 }
-Write-Host "Casa Lili room board is running: http://localhost:$Port/  [$mode]"
-Write-Host 'Leave this window open. Close it to stop.'
+Write-Host "Casa Lili, calendario de reservas: http://localhost:$Port/  [$mode]"
+Write-Host 'Deja esta ventana abierta. Ciérrala para apagar.'
 while ($listener.IsListening) {
   $ctx = $listener.GetContext()
   try { Handle $ctx } catch {
     Write-Host ("error: " + $_.Exception.Message)
-    try { Err $ctx 500 'server error' } catch { }
+    try { Err $ctx 500 'Error del servidor.' } catch { }
   }
 }

@@ -1,5 +1,5 @@
 @echo off
-rem Run once, so phones and other PCs on the hotel network can open the board.
+rem Run once, so phones and other PCs on the hotel network can open the calendar.
 rem Asks for administrator permission.
 set PORT=8080
 net session >nul 2>&1
