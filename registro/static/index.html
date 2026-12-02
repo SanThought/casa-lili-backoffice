@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Registro - Casa Lili</title>
+<style>
+  :root { --acc:#1f6f54; --bor:#d8d8d8; --bg:#fafafa; }
+  * { box-sizing:border-box; }
+  body { font-family:system-ui,sans-serif; margin:0; background:var(--bg); color:#222; }
+  main { max-width:640px; margin:0 auto; padding:.8rem; }
+  h1 { font-size:1.15rem; margin:.2rem 0 .6rem; display:flex; justify-content:space-between; align-items:center; }
+  h1 a { font-size:.85rem; font-weight:400; color:var(--acc); text-decoration:none; }
+  form { background:#fff; border:1px solid var(--bor); border-radius:10px; padding:.8rem; }
+  .fila { display:flex; gap:.6rem; }
+  .campo { display:flex; flex-direction:column; margin-bottom:.6rem; flex:1; min-width:0; }
+  label { font-size:.78rem; color:#555; margin-bottom:.15rem; }
+  label b { color:#b00020; }
+  input, select, textarea { font-size:1rem; padding:.55rem .6rem; border:1px solid var(--bor); border-radius:8px; background:#fff; width:100%; min-height:44px; }
+  input:focus, select:focus, textarea:focus { outline:2px solid var(--acc); outline-offset:-1px; }
+  .chip { align-self:flex-end; font-size:.8rem; color:var(--acc); background:none; border:1px solid var(--acc); border-radius:999px; padding:.3rem .7rem; min-height:0; width:auto; cursor:pointer; }
+  .acciones { display:flex; gap:.6rem; margin-top:.2rem; }
+  .guardar { flex:1; background:var(--acc); color:#fff; border:none; border-radius:8px; font-size:1.05rem; padding:.7rem; cursor:pointer; }
+  #toast { position:fixed; left:50%; bottom:1.2rem; transform:translateX(-50%); background:#222; color:#fff; padding:.5rem 1rem; border-radius:999px; font-size:.9rem; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.ver { opacity:1; }
+  h2 { font-size:.95rem; margin:1rem 0 .4rem; }
+  #recientes { list-style:none; margin:0; padding:0; }
+  #recientes li { background:#fff; border:1px solid var(--bor); border-radius:8px; padding:.5rem .7rem; margin-bottom:.4rem; display:flex; justify-content:space-between; gap:.6rem; align-items:center; font-size:.9rem; }
+  #recientes .quien { overflow:hidden; }
+  #recientes .quien small { color:#666; display:block; }
+  .borrar { border:none; background:none; color:#b00020; font-size:1.1rem; cursor:pointer; padding:.2rem .4rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Registro de huéspedes <a href="/reporte">Ver reporte</a></h1>
+  <form id="f" autocomplete="off">
+    <div class="fila">
+      <div class="campo"><label>Fecha ingreso <b>*</b></label><input type="date" name="fecha_ing" required></div>
+      <div class="campo"><label>Hora ingreso</label><input type="time" name="hora_ing"></div>
+    </div>
+    <div class="fila">
+      <div class="campo"><label>Fecha salida</label><input type="date" name="fecha_sal"></div>
+      <div class="campo"><label>Hora salida</label><input type="time" name="hora_sal"></div>
+      <button type="button" class="chip" id="unanoche">1 noche</button>
+    </div>
+    <div class="campo"><label>Nombre y apellido <b>*</b></label><input name="nombre" required></div>
+    <div class="fila">
+      <div class="campo" style="max-width:7rem"><label>Tipo doc <b>*</b></label>
+        <select name="tipo_doc"><option>CC</option><option>TI</option><option>CE</option><option>PAS</option><option>PPT</option><option>OTRO</option></select></div>
+      <div class="campo"><label>Nº documento <b>*</b></label><input name="num_doc" inputmode="numeric" required></div>
+    </div>
+    <div class="fila">
+      <div class="campo"><label>Fecha nacimiento</label><input type="date" name="fecha_nac"></div>
+      <div class="campo"><label>País</label><select name="pais" id="pais"></select></div>
+    </div>
+    <div class="fila">
+      <div class="campo"><label>Medio de contacto</label>
+        <select name="canal"><option>Presencial</option><option>Booking</option><option>WhatsApp</option><option>Google</option><option>Airbnb</option><option>Instagram</option><option>Oficina de turismo</option><option>Convenio empresa</option><option>Otro</option></select></div>
+      <div class="campo"><label>Nº reserva</label><input name="codigo_reserva" inputmode="numeric"></div>
+      <div class="campo" style="max-width:5.5rem"><label>Hab.</label>
+        <select name="habitacion"><option value="">-</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select></div>
+    </div>
+    <div class="fila">
+      <div class="campo"><label>Correo</label><input type="email" name="correo" placeholder="correo@ejemplo.com"></div>
+      <div class="campo"><label>Teléfono</label><input name="telefono" inputmode="tel"></div>
+    </div>
+    <div class="fila">
+      <div class="campo"><label>Ciudad</label><input name="ciudad"></div>
+      <div class="campo"><label>Valor</label><input name="valor" id="valor" inputmode="numeric" placeholder="$ 0"></div>
+    </div>
+    <div class="campo"><label>Notas adicionales</label><textarea name="notas" rows="1"></textarea></div>
+    <div class="acciones"><button class="guardar" type="submit">Guardar</button></div>
+  </form>
+  <h2>Hoy</h2>
+  <ul id="recientes"></ul>
+</main>
+<div id="toast"></div>
+<script>
+const PAISES = ["Colombia","Venezuela","Ecuador","Estados Unidos","España","Argentina","Brasil","Chile","México","Perú","Alemania","Francia","Italia","Canadá","Australia","Austria","Bélgica","China","Corea del Sur","Costa Rica","Curazao","El Salvador","Noruega","Países Bajos","Reino Unido","República Dominicana","Rumania","Rusia","Suiza","Turquía","Uruguay","Zimbabue","Otro"];
+const f = document.getElementById('f');
+const $ = n => f.elements[n];
+function hoyISO(d = new Date()) { return d.toLocaleDateString('sv-SE'); }
+function ahoraHM() { const d = new Date(); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); }
+function defectos() {
+  $('fecha_ing').value = hoyISO();
+  $('hora_ing').value = ahoraHM();
+  $('pais').value = 'Colombia';
+  $('tipo_doc').value = 'CC';
+}
+const selPais = document.getElementById('pais');
+PAISES.forEach(p => { const o = document.createElement('option'); o.textContent = p; selPais.appendChild(o); });
+defectos();
+
+document.getElementById('unanoche').onclick = () => {
+  const base = $('fecha_ing').value ? new Date($('fecha_ing').value + 'T12:00') : new Date();
+  base.setDate(base.getDate() + 1);
+  $('fecha_sal').value = hoyISO(base);
+  $('hora_sal').value = '10:00';
+};
+
+const valor = document.getElementById('valor');
+valor.addEventListener('input', () => {
+  const d = valor.value.replace(/\D/g, '').slice(0, 12);
+  valor.value = d ? Number(d).toLocaleString('es-CO').replace(/,/g, '.') : '';
+});
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('ver');
+  setTimeout(() => t.classList.remove('ver'), 1800);
+}
+
+async function recientes() {
+  const r = await fetch('/api/registros?hoy=1');
+  const { registros } = await r.json();
+  const ul = document.getElementById('recientes');
+  ul.innerHTML = '';
+  if (!registros.length) { ul.innerHTML = '<li><span class="quien"><small>Sin registros hoy</small></span></li>'; return; }
+  for (const g of registros) {
+    const li = document.createElement('li');
+    const valorTxt = g.valor ? ' · $ ' + Number(g.valor).toLocaleString('es-CO').replace(/,/g, '.') : '';
+    li.innerHTML = `<span class="quien">${g.nombre}<small>${g.tipo_doc} ${g.num_doc} · Hab. ${g.habitacion || '-'} · ${g.hora_ing || ''}${valorTxt}</small></span>`;
+    const b = document.createElement('button');
+    b.className = 'borrar'; b.textContent = '×'; b.title = 'Eliminar';
+    b.onclick = async () => { if (confirm('¿Eliminar este registro?')) { await fetch('/api/registros?id=' + g.id, { method: 'DELETE' }); recientes(); } };
+    li.appendChild(b); ul.appendChild(li);
+  }
+}
+
+f.addEventListener('submit', async e => {
+  e.preventDefault();
+  const datos = {};
+  for (const el of f.elements) if (el.name) datos[el.name] = el.value;
+  datos.valor = datos.valor.replace(/\D/g, '');
+  const r = await fetch('/api/registros', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos) });
+  const res = await r.json();
+  if (!r.ok) { toast(res.error || 'Error al guardar'); return; }
+  toast('Guardado ✓');
+  f.reset(); defectos(); $('nombre').focus(); recientes();
+});
+recientes();
+</script>
+</body>
+</html>
