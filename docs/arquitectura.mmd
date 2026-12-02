@@ -1,0 +1,16 @@
+flowchart LR
+    subgraph LAN["PC de recepción (Windows) + teléfonos en la red local"]
+        UI["Navegador<br/>formulario de registro + reporte"]
+        APP["app.py · puerto 8090<br/>Python 3 (http.server)"]
+        DB[("SQLite<br/>registro/datos/registro.db")]
+        UI --> APP --> DB
+    end
+    APP --> REP["Reporte web + CSV<br/>(columnas del libro original)"]
+    REP --> XL["Libros Excel<br/>repo: datos/*.xlsx"]
+    GH[("GitHub privado<br/>SanThought/casa-lili-backoffice<br/>código + datos/")]
+    LAN -. "respaldo del código (git)" .-> GH
+    CF["Acceso remoto privado<br/>Cloudflare Zero Trust<br/>(planeado, sin empezar)"]
+    CF -.-> APP
+    RB["room-board :8080<br/>tablero de habitaciones<br/>(pieza separada, misma PC)"]
+    RB -.- LAN
+    style CF stroke-dasharray:5 5
