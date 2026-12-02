@@ -1,0 +1,17 @@
+flowchart TB
+    subgraph C["Construido y funcionando (local)"]
+        direction TB
+        L1["Interfaz: HTML + CSS + JS puro · móvil primero · español"]
+        L2["Servidor: Python 3, solo librería estándar · sin pip, sin internet"]
+        L3["Datos: SQLite local · registro/datos/ (no se sube al repo)"]
+        L4["Equipo: Windows · run.bat · puerto 8090 · red local"]
+        L1 --> L2 --> L3 --> L4
+    end
+    C --> GH["Repo: GitHub privado, rama main<br/>carpetas por pieza (registro/, room-board/, datos/)"]
+    subgraph P["Planeado (no construido)"]
+        direction TB
+        P1["Acceso remoto privado: Cloudflare Zero Trust"]
+        P2["Respaldos automáticos de la base de datos"]
+        P3["Vínculo con los libros Excel históricos"]
+    end
+    GH -.-> P
