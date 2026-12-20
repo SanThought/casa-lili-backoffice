@@ -1,0 +1,7 @@
+{
+  "host": "imap.example.com",
+  "port": 993,
+  "user": "reservas@example.com",
+  "password": "CLAVE-DE-APLICACION",
+  "folder": "Reservas"
+}

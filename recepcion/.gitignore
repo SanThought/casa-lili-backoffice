@@ -1,0 +1,12 @@
+bin/
+obj/
+var/
+*.db*
+*.eml
+artifacts/
+*.user
+
+recovery.key
+imap.json
+*.lili
+__pycache__/
