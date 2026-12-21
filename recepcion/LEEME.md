@@ -2,6 +2,8 @@
 
 Guía para el piloto en Windows 11 x64. El paquete incluye el entorno de .NET. No hace falta instalar Python, Java ni Docker.
 
+Para usar celulares, complete primero la instalación local y luego siga [Acceso privado desde celulares](#acceso-privado-desde-celulares).
+
 ## Instalación
 
 1. Descomprima el ZIP en una carpeta local. Verifique la procedencia antes de ejecutar el instalador. El paquete de prueba no está firmado.
@@ -52,6 +54,78 @@ Pruebe una recuperación a una ruta nueva, en una carpeta privada, desde el dire
 
 La copia contiene SQLite, incluidas cuentas, borradores, pagos e historial. No incluye imap.json, claves de sesión ni la clave de recuperación. El archivo restaurado queda sin cifrado de aplicación. Antes de sustituir la base real, detenga CasaLili, preserve juntos hotel.db y sus archivos auxiliares -wal y -shm, y valide la restauración. Nunca sincronice la base activa. Para actualizar, detenga el servicio, haga una copia verificada y conserve var intacta al sustituir los archivos de programa.
 
-## Acceso privado opcional
+## Acceso privado desde celulares
 
-El servicio escucha únicamente en 127.0.0.1. El acceso fuera del equipo necesita una red privada configurada por el administrador y el PC encendido. No abra el puerto en el router. Para Tailscale Serve, restrinja la política a personal autorizado, publique solo HTTPS dentro de la red privada hacia http://127.0.0.1:8092 y configure LILI_REMOTE_HOST con el nombre DNS exacto, sin esquema, en el entorno del servicio. Reinicie el servicio y pruebe desde un dispositivo autorizado y otro sin acceso. No utilice Funnel. La recepción local funciona sin esta configuración.
+### 1. Preparar el PC una sola vez
+
+Compruebe que abre http://127.0.0.1:8092/ en recepción. En Windows, configure la suspensión en **Nunca** cuando el equipo esté conectado a la corriente. La pantalla sí puede apagarse. Si es portátil, revise también qué sucede al cerrar la tapa.
+
+Para una instalación nueva, descargue el [MSI estable de Tailscale para Windows amd64](https://pkgs.tailscale.com/stable/), guárdelo como **tailscale.msi** en Descargas y abra **PowerShell como administrador**. Si ya tiene Tailscale, pase al paso 2.
+
+~~~powershell
+Set-Location "$HOME\Downloads"
+$msi = Get-Item .\tailscale.msi -ErrorAction Stop
+if ((Get-AuthenticodeSignature $msi.FullName).Status -ne 'Valid') { throw 'Verifique la firma del instalador.' }
+$setup = Start-Process msiexec.exe -ArgumentList '/i tailscale.msi /qn TS_NOLAUNCH=1 TS_WINUI=0 /norestart' -Wait -PassThru
+if ($setup.ExitCode -eq 3010) { throw 'Reinicie Windows y siga con el paso 2.' }
+if ($setup.ExitCode -ne 0) { throw "Error de instalación $($setup.ExitCode)" }
+~~~
+
+La instalación es silenciosa. Evita abrir la interfaz al instalar y omite WinUI y sus dependencias en versiones compatibles. Puede quedar un icono en la bandeja.
+
+### 2. Conectar el hotel
+
+En PowerShell como administrador ejecute lo siguiente y abra el enlace que aparezca para iniciar sesión con la cuenta del hotel.
+
+~~~powershell
+$ts = "$env:ProgramFiles\Tailscale\tailscale.exe"
+& $ts up --unattended=true
+~~~
+
+En la [consola de Tailscale](https://login.tailscale.com/admin), invite a cada empleado con su propia cuenta. En **Access controls**, limite el acceso al puerto TCP 443 de este PC al personal autorizado. Revise que ninguna regla general conceda acceso a los demás. No comparta la cuenta de administrador. No abra puertos en el router ni use Funnel.
+
+### 3. Activar el enlace privado
+
+En la misma ventana ejecute lo siguiente. Si Tailscale pide activar HTTPS o Serve, abra su enlace y confirme. Repita el comando si hace falta.
+
+~~~powershell
+& $ts serve --bg http://127.0.0.1:8092
+& $ts serve status
+~~~
+
+Compruebe que aparece una dirección HTTPS privada que apunta al puerto 8092. Luego ejecute este bloque completo. Guarda el nombre de red solo para Casa Lili y reinicia el servicio. Hágalo cuando nadie esté registrando huéspedes.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+$dns = ((& $ts status --json | ConvertFrom-Json).Self.DNSName).TrimEnd('.')
+if ($dns -notmatch '^[a-zA-Z0-9.-]+\.ts\.net$') { throw 'Compruebe la conexión y MagicDNS.' }
+$key = 'HKLM:\SYSTEM\CurrentControlSet\Services\CasaLili'
+$old = (Get-ItemProperty -Path $key).Environment
+$vars = @($old | Where-Object { $_ -and $_ -notlike 'LILI_REMOTE_HOST=*' })
+$vars += "LILI_REMOTE_HOST=$dns"
+New-ItemProperty -Path $key -Name Environment -PropertyType MultiString -Value $vars -Force | Out-Null
+Restart-Service CasaLili
+Write-Host "Enlace para los celulares: https://$dns/"
+~~~
+
+Puede cerrar PowerShell. Guarde ese enlace. La dirección 127.0.0.1 solo funciona en el PC de recepción.
+
+### 4. Preparar cada celular
+
+1. Instale Tailscale desde [Google Play para Android](https://tailscale.com/docs/install/android) o [App Store para iPhone](https://tailscale.com/docs/install/ios).
+2. Entre con la cuenta invitada al hotel, acepte la conexión VPN y compruebe que Tailscale esté conectado.
+3. Abra el enlace HTTPS del paso 3 e inicie sesión con la cuenta personal de Casa Lili.
+4. **Android** · Chrome → ⋮ → Agregar a la pantalla principal. **iPhone** · Safari → Compartir → Agregar a inicio. Ponga el nombre **Casa Lili**.
+
+### 5. Comprobar y usar
+
+Reinicie el PC. Antes de iniciar sesión en Windows, pruebe el acceso desde un celular autorizado con datos móviles y el Wi-Fi apagado. Confirme también que una cuenta sin permiso no puede acceder. Si falla, compruebe la conexión de Tailscale, la vigencia de las sesiones y el estado de los servicios.
+
+~~~powershell
+Get-Service CasaLili,Tailscale
+& "$env:ProgramFiles\Tailscale\tailscale.exe" serve status
+~~~
+
+Para el uso diario, toque **Casa Lili** e inicie sesión si se lo pide. Si el PC se apaga o pierde internet, el acceso remoto deja de funcionar. La recepción en el PC puede seguir trabajando sin internet. Si se pierde un celular, revoque su acceso desde la consola.
+
+[Instalación MSI](https://tailscale.com/docs/install/windows/msi) · [Inicio automático](https://tailscale.com/docs/how-to/run-unattended) · [Serve privado](https://tailscale.com/docs/features/tailscale-serve)
